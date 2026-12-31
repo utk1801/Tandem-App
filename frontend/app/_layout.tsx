@@ -65,10 +65,10 @@ export default function RootLayout() {
   const router = useRouter();
   const [iconsLoaded, iconsError] = useIconFonts();
   const [textLoaded] = useFonts({
-    Fraunces: "https://fonts.gstatic.com/s/fraunces/v34/6NUh8FyLNQOQZAnv9bYEvDiIdE9Ea92uemAk.ttf",
-    "Fraunces-Italic": "https://fonts.gstatic.com/s/fraunces/v34/6NUu8FyLNQOQZAnv9bYEvDiOzGYwbpu5dD2dx_TmNb-T.ttf",
-    DMSans: "https://fonts.gstatic.com/s/dmsans/v15/rP2tp2ywxg089UriI5-g4vlH9VoD8Cmcqbu0-K4.ttf",
-    "DMSans-Medium": "https://fonts.gstatic.com/s/dmsans/v15/rP2tp2ywxg089UriI5-g4vlH9VoD8CmcqbtJ964.ttf",
+    Fraunces: require("@expo-google-fonts/fraunces/400Regular/Fraunces_400Regular.ttf"),
+    "Fraunces-Italic": require("@expo-google-fonts/fraunces/400Regular_Italic/Fraunces_400Regular_Italic.ttf"),
+    DMSans: require("@expo-google-fonts/dm-sans/400Regular/DMSans_400Regular.ttf"),
+    "DMSans-Medium": require("@expo-google-fonts/dm-sans/500Medium/DMSans_500Medium.ttf"),
   });
 
   useEffect(() => {

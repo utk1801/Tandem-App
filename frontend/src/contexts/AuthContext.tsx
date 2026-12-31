@@ -1,7 +1,10 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "@/src/supabase";
 import { api } from "@/src/api";
 import { registerForPush } from "@/src/push";
+
+const PROFILE_CACHE_KEY = "tandem.profile.cache";
 
 type User = {
   id: string;
@@ -26,9 +29,20 @@ const AuthContext = createContext<AuthCtx | null>(null);
 async function fetchProfile(throwOnError = false): Promise<User | null> {
   try {
     const res = await api.get("/auth/me");
-    return res.data as User;
+    const profile = res.data as User;
+    await AsyncStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(profile));
+    return profile;
   } catch (e) {
     if (throwOnError) throw e;
+    return null;
+  }
+}
+
+async function getCachedProfile(): Promise<User | null> {
+  try {
+    const raw = await AsyncStorage.getItem(PROFILE_CACHE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
     return null;
   }
 }
@@ -41,12 +55,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let mounted = true;
     (async () => {
       const { data: { session } } = await supabase.auth.getSession();
-      if (mounted) {
-        if (session) {
-          const profile = await fetchProfile();
-          setUser(profile);
-          if (profile) registerForPush(profile.id).catch(() => {});
+      if (!mounted) return;
+      if (session) {
+        // Show cached profile immediately — no visible delay
+        const cached = await getCachedProfile();
+        if (mounted && cached) {
+          setUser(cached);
+          setLoading(false);
         }
+        // Refresh in background; update if changed
+        fetchProfile().then((fresh) => {
+          if (mounted && fresh) setUser(fresh);
+          if (!cached && mounted) setLoading(false);
+          if (fresh) registerForPush(fresh.id).catch(() => {});
+        });
+        if (!cached) {
+          // No cache — must wait for fresh profile before showing app
+          // (already fetching above; loading stays true until that resolves)
+        }
+      } else {
         setLoading(false);
       }
     })();
@@ -56,8 +83,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const profile = await fetchProfile();
         if (mounted) setUser(profile);
         if (profile) registerForPush(profile.id).catch(() => {});
+      } else {
+        setUser(null);
+        await AsyncStorage.removeItem(PROFILE_CACHE_KEY);
       }
-      else setUser(null);
     });
     return () => { mounted = false; subscription.unsubscribe(); };
   }, []);
@@ -95,6 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     await supabase.auth.signOut();
+    await AsyncStorage.removeItem(PROFILE_CACHE_KEY);
     setUser(null);
   };
 

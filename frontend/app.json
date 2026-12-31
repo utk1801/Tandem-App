@@ -7,7 +7,6 @@
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "splash": {
       "resizeMode": "contain",
       "backgroundColor": "#2D2D2D"
@@ -22,7 +21,7 @@
         "NSCameraUsageDescription": "Tandem uses the camera to scan documents and add items to your lists.",
         "NSPhotoLibraryUsageDescription": "Tandem uses your photo library when you attach images to list items."
       },
-      "runtimeVersion": "1.0.0"
+      "runtimeVersion": "1.0.0-sdk58"
     },
     "android": {
       "package": "com.app.tandem.couples",

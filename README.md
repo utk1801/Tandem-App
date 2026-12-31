@@ -32,7 +32,7 @@ render.yaml        Render Blueprint for backend deployment
 | Auth | Supabase Auth (email+password) |
 | Database | Supabase (PostgreSQL via Supabase Py client) |
 | Push | Firebase Cloud Messaging (FCM) |
-| AI | Anthropic Claude via `litellm` |
+| AI | Groq GPT-OSS 20B for list parsing and date planning, with built-in fallbacks |
 
 ## API Reference
 
@@ -135,16 +135,14 @@ SUPABASE_URL=https://<project>.supabase.co
 SUPABASE_ANON_KEY=<anon_key>
 ```
 
-**Backend** (`backend/.env` / Render secret env vars)
+**Backend** (repo-root `.env`, `backend/.env`, or Render secret env vars)
 ```
 SUPABASE_URL=https://<project>.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=<service_role_key>
 SUPABASE_JWT_SECRET=<jwt_secret>
 FIREBASE_SERVICE_ACCOUNT_KEY=<firebase_service_account_json>
 FIREBASE_PROJECT_ID=<firebase_project_id>
-AWS_ACCESS_KEY_ID=<optional>
-AWS_SECRET_ACCESS_KEY=<optional>
-AWS_REGION=us-west-2
+GROQ_API_KEY=<optional>
 PORT=8000
 ```
 

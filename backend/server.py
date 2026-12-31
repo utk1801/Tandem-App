@@ -20,14 +20,13 @@ import logging
 import secrets
 import string
 from pathlib import Path
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from typing import List, Optional, Literal
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 import jwt as pyjwt
 from jwt import PyJWKClient
 from supabase import create_client, Client
-import anthropic
 import firebase_admin
 from firebase_admin import credentials, messaging
 import json
@@ -44,9 +43,9 @@ logger = logging.getLogger(__name__)
 SUPABASE_URL = os.environ['SUPABASE_URL']
 SUPABASE_SERVICE_ROLE_KEY = os.environ['SUPABASE_SERVICE_ROLE_KEY']
 SUPABASE_JWT_SECRET = os.environ['SUPABASE_JWT_SECRET']
-AWS_ACCESS_KEY_ID = os.environ.get('AWS_ACCESS_KEY_ID', '')
-AWS_SECRET_ACCESS_KEY = os.environ.get('AWS_SECRET_ACCESS_KEY', '')
-AWS_REGION = os.environ.get('AWS_REGION', 'us-west-2')
+GROQ_API_KEY = os.environ.get('GROQ_API_KEY', '').strip()
+GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions'
+GROQ_MODEL = 'openai/gpt-oss-20b'
 FIREBASE_SERVICE_ACCOUNT_KEY = os.environ.get('FIREBASE_SERVICE_ACCOUNT_KEY', '')
 FIREBASE_SERVICE_ACCOUNT_KEY_PATH = os.environ.get('FIREBASE_SERVICE_ACCOUNT_KEY_PATH', '')
 FIREBASE_PROJECT_ID = os.environ.get('FIREBASE_PROJECT_ID', '')
@@ -98,7 +97,7 @@ def now_utc() -> datetime:
 
 
 def today_quote_date() -> str:
-    """Quote cache key — rolls over at midnight Pacific time."""
+    """The date used to select the daily quote, in Pacific time."""
     return datetime.now(QUOTE_TZ).strftime("%Y-%m-%d")
 
 
@@ -573,21 +572,76 @@ async def get_lists(type: Optional[str] = None, user: dict = Depends(current_use
     return lists
 
 
-def _extract_json_object(raw: str) -> Optional[dict]:
-    raw = raw.strip()
-    if raw.startswith("```"):
-        raw = re.sub(r"^```(?:json)?\s*", "", raw)
-        raw = re.sub(r"\s*```$", "", raw)
+class _GroqResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class _ParsedListItem(_GroqResponse):
+    text: str
+    qty: str | None
+
+
+class _ParsedList(_GroqResponse):
+    list_name: str | None
+    type: Literal["todo", "grocery", "chores", "custom"]
+    custom_label: str | None
+    items: list[_ParsedListItem]
+
+
+class _DateNightIdea(_GroqResponse):
+    title: str
+    description: str
+    checklist: list[str]
+
+
+class _DateNightPlan(_GroqResponse):
+    ideas: list[_DateNightIdea]
+
+
+async def _groq_json(
+    response_type: type[_GroqResponse],
+    system_prompt: str,
+    user_prompt: str,
+    max_completion_tokens: int,
+) -> dict | None:
+    if not GROQ_API_KEY:
+        return None
+
     try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        pass
-    match = re.search(r"\{[\s\S]*\}", raw)
-    if match:
-        try:
-            return json.loads(match.group(0))
-        except json.JSONDecodeError:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(
+                GROQ_CHAT_URL,
+                headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
+                json={
+                    "model": GROQ_MODEL,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "reasoning_effort": "low",
+                    "max_completion_tokens": max_completion_tokens,
+                    "response_format": {
+                        "type": "json_schema",
+                        "json_schema": {
+                            "name": response_type.__name__.lstrip("_"),
+                            "strict": True,
+                            "schema": response_type.model_json_schema(),
+                        },
+                    },
+                },
+            )
+            response.raise_for_status()
+        choice = response.json()["choices"][0]
+        if choice["finish_reason"] != "stop":
+            logger.warning("Groq did not finish generating %s", response_type.__name__)
             return None
+        return response_type.model_validate_json(choice["message"]["content"]).model_dump()
+    except httpx.HTTPStatusError as exc:
+        logger.warning("Groq returned HTTP %s for %s", exc.response.status_code, response_type.__name__)
+    except httpx.RequestError as exc:
+        logger.warning("Groq request failed for %s (%s)", response_type.__name__, type(exc).__name__)
+    except (ValidationError, ValueError, KeyError, IndexError, TypeError):
+        logger.warning("Groq returned an invalid %s response", response_type.__name__)
     return None
 
 
@@ -667,52 +721,30 @@ def _parse_nl_heuristic(text: str, existing_type: Optional[str] = None) -> dict:
     }, existing_type=existing_type)
 
 
-async def _parse_nl_with_ai(
-    text: str,
-    existing_type: Optional[str] = None,
-    existing_name: Optional[str] = None,
-) -> Optional[dict]:
-    if not AWS_ACCESS_KEY_ID or not AWS_SECRET_ACCESS_KEY:
+async def _parse_nl_with_ai(text: str, existing_type: str | None = None) -> dict | None:
+    context = (
+        f"The items go into an existing list of type {existing_type}. Keep that type and infer only items."
+        if existing_type
+        else "Infer a short list name and classify it as todo, grocery, chores, or custom."
+    )
+    parsed = await _groq_json(
+        _ParsedList,
+        (
+            "Convert a user's request into actionable list items. "
+            f"{context} "
+            "Split compound requests into separate items, preserve requested quantities, "
+            "ignore filler words, and return no more than 30 items. "
+            "Use null for unknown quantities, for the name of an existing list, "
+            "and for the custom label unless the list is custom."
+        ),
+        text,
+        max_completion_tokens=1800,
+    )
+    if parsed is None:
         return None
-    context = ""
-    if existing_type and existing_name:
-        context = (
-            f"The user is adding items to an existing list named \"{existing_name}\" "
-            f"(type: {existing_type}). Infer ONLY items; set type to \"{existing_type}\"."
-        )
-    else:
-        context = (
-            "Infer list_name, type (todo|grocery|chores|custom), optional custom_label when type is custom, "
-            "and items array."
-        )
-    try:
-        ac = anthropic.AsyncAnthropicBedrock(
-            aws_access_key=AWS_ACCESS_KEY_ID,
-            aws_secret_key=AWS_SECRET_ACCESS_KEY,
-            aws_region=AWS_REGION,
-        )
-        response = await ac.messages.create(
-            model="arn:aws:bedrock:us-west-2:598451516178:inference-profile/global.anthropic.claude-sonnet-4-6",
-            max_tokens=512,
-            system=(
-                "You parse natural language into structured list data for a couple companion app. "
-                f"{context} "
-                "Return ONLY valid JSON (no markdown) with this shape:\n"
-                '{"list_name":"string or null","type":"todo|grocery|chores|custom",'
-                '"custom_label":"string or null","items":[{"text":"string","qty":"string or null"}]}\n'
-                "Rules: split compound requests into separate items; grocery items may include qty; "
-                "ignore filler words; max 30 items."
-            ),
-            messages=[{"role": "user", "content": text.strip()[:2000]}],
-        )
-        full = response.content[0].text.strip() if response.content else ""
-        parsed = _extract_json_object(full)
-        if not parsed:
-            return None
-        return _normalize_parsed_list(parsed, existing_type=existing_type)
-    except Exception as e:
-        logger.warning(f"NL list parse AI failed: {e}")
-        return None
+    parsed["items"] = parsed["items"][:30]
+    normalized = _normalize_parsed_list(parsed, existing_type=existing_type)
+    return normalized if normalized["items"] else None
 
 
 @api_router.post("/lists/parse-natural-language")
@@ -724,15 +756,13 @@ async def parse_natural_language_list(req: ParseNaturalLanguageReq, user: dict =
         raise HTTPException(400, "Text too long (max 2000 characters)")
 
     existing_type: Optional[str] = None
-    existing_name: Optional[str] = None
     if req.list_id:
         lst = _get_accessible_list(req.list_id, user)
         if not lst:
             raise HTTPException(404, "List not found")
         existing_type = lst.get("type")
-        existing_name = lst.get("name")
 
-    parsed = await _parse_nl_with_ai(text, existing_type, existing_name)
+    parsed = await _parse_nl_with_ai(text, existing_type)
     used_ai = parsed is not None
     if not parsed:
         parsed = _parse_nl_heuristic(text, existing_type)
@@ -1383,11 +1413,7 @@ async def delete_reminder(reminder_id: str, user: dict = Depends(current_user)):
 
 
 # ======================= DAILY QUOTE =======================
-# In-memory cache: { "user_id:YYYY-MM-DD": {"text": ..., "author": ...} }
-# Clears on server restart (acceptable — one extra LLM call per deploy per user).
-_quote_cache: dict[str, dict] = {}
-
-FALLBACK_QUOTES = [
+DAILY_QUOTES = [
     ("In the middle of every difficulty lies opportunity.", "Albert Einstein"),
     ("You do not find the happy life. You make it.", "Camilla Eyring Kimball"),
     ("The purpose of life is to live it, to taste experience to the utmost.", "Eleanor Roosevelt"),
@@ -1402,72 +1428,14 @@ FALLBACK_QUOTES = [
 
 @api_router.get("/quote/today")
 async def get_today_quote(user: dict = Depends(current_user)):
-    today = today_quote_date()
-    first_name = _first_name(user)
-    cache_key = f"{user['id']}:{today}"
-
-    if cache_key in _quote_cache:
-        return {**_quote_cache[cache_key], "first_name": first_name}
-
-    import random
-    fallback_text, fallback_author = random.choice(FALLBACK_QUOTES)
-    quote_text, author = fallback_text, fallback_author
-
-    try:
-        ac = anthropic.AsyncAnthropicBedrock(
-            aws_access_key=AWS_ACCESS_KEY_ID,
-            aws_secret_key=AWS_SECRET_ACCESS_KEY,
-            aws_region=AWS_REGION,
-        )
-        # Rotate source category daily so quotes feel varied
-        categories = [
-            "stoic philosophers (Marcus Aurelius, Epictetus, Seneca)",
-            "modern writers and authors (Maya Angelou, Toni Morrison, Hemingway, Baldwin)",
-            "scientists and thinkers (Einstein, Feynman, Sagan, Curie)",
-            "poets (Rumi, Mary Oliver, Rilke, Whitman)",
-            "world leaders and activists (Mandela, MLK, Roosevelt, Gandhi)",
-            "artists and creatives (Picasso, O'Keeffe, da Vinci, Frida Kahlo)",
-            "comedians and entertainers (Twain, Wilde, Chaplin, Carlin)",
-            "entrepreneurs and innovators (Jobs, Winfrey, Bezos, Musk)",
-        ]
-        category = categories[hash(cache_key) % len(categories)]
-        response = await ac.messages.create(
-            model="arn:aws:bedrock:us-west-2:598451516178:inference-profile/global.anthropic.claude-sonnet-4-6",
-            max_tokens=160,
-            system=(
-                "You are a quote curator for Tandem, a couple companion app. "
-                f"Pick ONE real, well-known life quote from {category}. "
-                "The quote should feel meaningful and universal — about life, love, growth, courage, or relationships. "
-                "Use the actual quote verbatim as it was said or written. Vary length naturally — some quotes are short, some longer. "
-                "Do NOT generate original quotes. Do NOT use romantic clichés. "
-                "Respond as exactly two lines:\nLine1: the quote (no quotation marks)\nLine2: — Firstname Lastname"
-            ),
-            messages=[{"role": "user", "content": f"Today's quote for {first_name}."}],
-        )
-        full = response.content[0].text.strip() if response.content else ""
-        if full:
-            lines = [l.strip() for l in full.split("\n") if l.strip()]
-            if lines:
-                quote_text = lines[0].strip().strip('"').strip("'")[:280]
-                author = lines[1].lstrip("—-– ").strip()[:40] or "Tandem" if len(lines) > 1 else "Tandem"
-    except Exception as e:
-        logger.warning(f"LLM quote failed: {e}")
-
-    result = {"text": quote_text, "author": author}
-    _quote_cache[cache_key] = result
-
-    # Evict stale keys (yesterday and older) to prevent unbounded growth
-    for k in list(_quote_cache.keys()):
-        if not k.endswith(today):
-            del _quote_cache[k]
-
-    return {**result, "first_name": first_name}
+    day = datetime.fromisoformat(today_quote_date()).toordinal()
+    quote_text, author = DAILY_QUOTES[day % len(DAILY_QUOTES)]
+    return {"text": quote_text, "author": author, "first_name": _first_name(user)}
 
 
 # ======================= DATE NIGHT PLANNER =======================
 @api_router.post("/date-night/plan")
-async def plan_date_night(req: DateNightPlanReq, user: dict = Depends(current_user)):
-    first_name = _first_name(user)
+async def plan_date_night(req: DateNightPlanReq, _user: dict = Depends(current_user)):
     prompt = (
         f"Budget: {req.budget}\n"
         f"Vibe: {req.vibe}\n"
@@ -1490,44 +1458,29 @@ async def plan_date_night(req: DateNightPlanReq, user: dict = Depends(current_us
             "checklist": ["Pack blanket", "Prepare snacks", "Find a good spot", "Leave phones in pockets"],
         },
     ]
-    try:
-        ac = anthropic.AsyncAnthropicBedrock(
-            aws_access_key=AWS_ACCESS_KEY_ID,
-            aws_secret_key=AWS_SECRET_ACCESS_KEY,
-            aws_region=AWS_REGION,
-        )
-        response = await ac.messages.create(
-            model="arn:aws:bedrock:us-west-2:598451516178:inference-profile/global.anthropic.claude-sonnet-4-6",
-            max_tokens=1024,
-            system=(
-                f"You are a warm, creative date planner for {first_name} and their partner. "
-                "Given budget, vibe, and location, generate exactly 3 date night ideas. "
-                "Each idea must be specific, actionable, and feel personal — not generic. "
-                "Return ONLY valid JSON (no markdown) with this exact shape:\n"
-                '[{"title":"string","description":"string (1-2 sentences, warm tone)","checklist":["string","string","string","string"]}]\n'
-                "Rules: checklist has 3-5 concrete action items; ideas vary in energy level (one chill, one active, one romantic); "
-                "respect the budget constraint strictly; keep location-specific where possible."
-            ),
-            messages=[{"role": "user", "content": prompt}],
-        )
-        raw = response.content[0].text.strip() if response.content else ""
-        parsed = _extract_json_array(raw)
-        if parsed and len(parsed) >= 2:
-            return {"ideas": parsed[:3]}
-    except Exception as e:
-        logger.warning(f"Date night plan AI failed: {e}")
+    parsed = await _groq_json(
+        _DateNightPlan,
+        (
+            "Plan exactly three distinct date-night ideas based on budget, vibe, and area. "
+            "Include one relaxed idea, one active idea, and one romantic idea. "
+            "Give each idea a short title, a one- or two-sentence description, "
+            "and three to five concrete checklist items. Respect the budget. "
+            "Use the area for context without inventing specific venues."
+        ),
+        prompt,
+        max_completion_tokens=1600,
+    )
+    if parsed is not None:
+        ideas = parsed["ideas"]
+        if len(ideas) == 3 and all(
+            idea["title"].strip()
+            and idea["description"].strip()
+            and 3 <= len(idea["checklist"]) <= 5
+            and all(item.strip() for item in idea["checklist"])
+            for idea in ideas
+        ):
+            return parsed
     return {"ideas": fallback}
-
-
-def _extract_json_array(text: str) -> Optional[list]:
-    try:
-        s = text.find("[")
-        e = text.rfind("]")
-        if s == -1 or e == -1:
-            return None
-        return json.loads(text[s:e+1])
-    except Exception:
-        return None
 
 
 @api_router.get("/")
