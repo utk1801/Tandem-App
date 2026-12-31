@@ -95,7 +95,7 @@ export function SwipeableSheet({
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: "flex-end" },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(28,25,23,0.4)" },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(28,25,23,0.4)" },
   sheet: {
     backgroundColor: colors.surface,
     borderTopLeftRadius: radius.lg,

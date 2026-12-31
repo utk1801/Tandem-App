@@ -31,11 +31,7 @@ services:
         sync: false
       - key: FIREBASE_PROJECT_ID
         sync: false
-      - key: AWS_ACCESS_KEY_ID
+      - key: GROQ_API_KEY
         sync: false
-      - key: AWS_SECRET_ACCESS_KEY
-        sync: false
-      - key: AWS_REGION
-        value: us-west-2
       - key: PORT
         value: "8000"

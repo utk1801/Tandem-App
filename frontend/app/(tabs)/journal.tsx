@@ -9,8 +9,7 @@ import {
   Switch,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useFocusEffect, useRouter } from "expo-router";
-import { useScrollToTop } from "@react-navigation/native";
+import { useFocusEffect, useRouter, useScrollToTop } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { spacing, radius, fonts, fontSize } from "@/src/theme";
 import { useTheme } from "@/src/contexts/ThemeContext";
@@ -143,7 +142,7 @@ export default function JournalScreen() {
   emptyTitle: { fontFamily: fonts.display, fontSize: fontSize.xl, color: colors.onSurface },
   emptyHint: { fontFamily: fonts.body, fontSize: fontSize.base, color: colors.onSurfaceSecondary, textAlign: "center" },
   modalRoot: { flex: 1, justifyContent: "flex-end" },
-  modalBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(28,25,23,0.4)" },
+  modalBackdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(28,25,23,0.4)" },
   sheet: { backgroundColor: colors.surface, paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: spacing.xxl, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, gap: spacing.md },
   sheetHandle: { width: 40, height: 4, backgroundColor: colors.borderStrong, borderRadius: 2, alignSelf: "center" },
   sheetTitle: { fontFamily: fonts.display, fontSize: fontSize.xxl, color: colors.onSurface },
