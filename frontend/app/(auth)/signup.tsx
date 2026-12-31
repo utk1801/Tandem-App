@@ -16,6 +16,7 @@ import { Feather } from "@expo/vector-icons";
 import { spacing, radius, fonts, fontSize } from "@/src/theme";
 import { useTheme } from "@/src/contexts/ThemeContext";
 import { useAuth } from "@/src/contexts/AuthContext";
+import { openAccountPage } from "@/src/accountPages";
 
 export default function Signup() {
   const { colors } = useTheme();
@@ -143,6 +144,14 @@ export default function Signup() {
             style={({ pressed }) => [styles.primary, pressed && { opacity: 0.85 }]}
           >
             {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Create account</Text>}
+          </Pressable>
+          <Pressable
+            testID="signup-privacy-policy"
+            accessibilityRole="link"
+            onPress={() => void openAccountPage("privacy")}
+            style={styles.switch}
+          >
+            <Text style={styles.switchAccent}>Privacy policy</Text>
           </Pressable>
 
           <Pressable

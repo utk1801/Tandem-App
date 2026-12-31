@@ -9,7 +9,7 @@ scopes every query by the verified user id.
 """
 
 from fastapi import FastAPI, APIRouter, Depends, HTTPException, UploadFile, File
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
@@ -1546,6 +1546,23 @@ def ping():
 
 
 app.include_router(api_router)
+
+PUBLIC_DIR = ROOT_DIR / "public"
+
+
+@app.get("/privacy", include_in_schema=False)
+async def privacy_policy():
+    return FileResponse(PUBLIC_DIR / "privacy.html", media_type="text/html")
+
+
+@app.get("/account-deletion", include_in_schema=False)
+async def account_deletion():
+    return FileResponse(PUBLIC_DIR / "account-deletion.html", media_type="text/html")
+
+
+@app.get("/support.css", include_in_schema=False)
+async def support_stylesheet():
+    return FileResponse(PUBLIC_DIR / "support.css", media_type="text/css")
 
 
 @app.get("/", include_in_schema=False)
