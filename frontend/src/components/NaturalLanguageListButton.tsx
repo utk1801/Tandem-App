@@ -12,6 +12,7 @@ import { Feather } from "@expo/vector-icons";
 import { colors, spacing, radius, fonts, fontSize } from "@/src/theme";
 import { api } from "@/src/api";
 import { SwipeableSheet } from "@/src/components/SwipeableSheet";
+import { ReportAiSuggestion } from "@/src/components/ReportAiSuggestion";
 import { useRouter } from "expo-router";
 import { BUILT_IN_TYPES, listTypeLabel, type ListType } from "@/src/utils/listTypes";
 
@@ -20,14 +21,17 @@ type ReviewItem = {
   text: string;
   qty: string;
   selected: boolean;
+  reportId?: string;
 };
 
 type ParseResult = {
   list_name?: string | null;
   type: ListType;
   custom_label?: string | null;
-  items: { text: string; qty?: string | null }[];
+  items: { text: string; qty?: string | null; report_id?: string }[];
   used_ai?: boolean;
+  list_name_report_id?: string;
+  custom_label_report_id?: string;
 };
 
 type Props = {
@@ -44,6 +48,7 @@ export function NaturalLanguageListButton({ listId, listType, onComplete, compac
   const [inputText, setInputText] = useState("");
   const [parsing, setParsing] = useState(false);
   const [usedAI, setUsedAI] = useState(false);
+  const [parsedResult, setParsedResult] = useState<ParseResult | null>(null);
   const [items, setItems] = useState<ReviewItem[]>([]);
   const [listName, setListName] = useState("");
   const [newListType, setNewListType] = useState<ListType>(listType || "todo");
@@ -57,6 +62,7 @@ export function NaturalLanguageListButton({ listId, listType, onComplete, compac
     setCustomLabel("");
     setNewListType(listType || "todo");
     setUsedAI(false);
+    setParsedResult(null);
   };
 
   const parse = async () => {
@@ -76,6 +82,7 @@ export function NaturalLanguageListButton({ listId, listType, onComplete, compac
         return;
       }
       setUsedAI(!!data.used_ai);
+      setParsedResult(data);
       setListName(data.list_name?.trim() || (listId ? "" : "Quick list"));
       setNewListType(listId ? (listType || "todo") : (data.type || "todo"));
       setCustomLabel(data.custom_label?.trim() || "");
@@ -85,6 +92,7 @@ export function NaturalLanguageListButton({ listId, listType, onComplete, compac
           text: item.text,
           qty: item.qty || "",
           selected: true,
+          reportId: item.report_id,
         })),
       );
       setInputOpen(false);
@@ -208,6 +216,15 @@ export function NaturalLanguageListButton({ listId, listType, onComplete, compac
               placeholderTextColor={colors.onSurfaceTertiary}
               style={styles.input}
             />
+            {parsedResult?.list_name_report_id && listName === parsedResult.list_name && (
+              <ReportAiSuggestion
+                key={parsedResult.list_name_report_id}
+                suggestionId={parsedResult.list_name_report_id}
+                feature="natural_language_list"
+                suggestion={listName}
+                label="List name"
+              />
+            )}
             <View style={styles.typeRow}>
               {BUILT_IN_TYPES.map((t) => (
                 <Pressable
@@ -236,20 +253,39 @@ export function NaturalLanguageListButton({ listId, listType, onComplete, compac
                 style={styles.input}
               />
             )}
+            {newListType === "custom" && parsedResult?.custom_label_report_id && customLabel === parsedResult.custom_label && (
+              <ReportAiSuggestion
+                key={parsedResult.custom_label_report_id}
+                suggestionId={parsedResult.custom_label_report_id}
+                feature="natural_language_list"
+                suggestion={customLabel}
+                label="Custom list label"
+              />
+            )}
           </>
         )}
 
         <View style={styles.itemsBlock}>
           {items.map((item) => (
-            <Pressable key={item.id} onPress={() => toggleItem(item.id)} style={styles.itemRow}>
-              <View style={[styles.checkbox, item.selected && styles.checkboxOn]}>
-                {item.selected && <Feather name="check" size={12} color="#fff" />}
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.itemText}>{item.text}</Text>
-                {item.qty ? <Text style={styles.itemQty}>{item.qty}</Text> : null}
-              </View>
-            </Pressable>
+            <View key={item.reportId ?? item.id}>
+              <Pressable onPress={() => toggleItem(item.id)} style={styles.itemRow}>
+                <View style={[styles.checkbox, item.selected && styles.checkboxOn]}>
+                  {item.selected && <Feather name="check" size={12} color="#fff" />}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.itemText}>{item.text}</Text>
+                  {item.qty ? <Text style={styles.itemQty}>{item.qty}</Text> : null}
+                </View>
+              </Pressable>
+              {item.reportId && (
+                <ReportAiSuggestion
+                  suggestionId={item.reportId}
+                  feature="natural_language_list"
+                  suggestion={item.qty ? `${item.text} (${item.qty})` : item.text}
+                  label={item.text}
+                />
+              )}
+            </View>
           ))}
         </View>
 

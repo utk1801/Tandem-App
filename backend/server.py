@@ -24,9 +24,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from typing import List, Optional, Literal
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
+from uuid import UUID, uuid4
 import jwt as pyjwt
 from jwt import PyJWKClient
 from supabase import create_client, Client
+from postgrest.exceptions import APIError
 import firebase_admin
 from firebase_admin import credentials, messaging
 import json
@@ -771,6 +773,13 @@ async def parse_natural_language_list(req: ParseNaturalLanguageReq, user: dict =
         raise HTTPException(400, "Could not find any list items in that text")
 
     parsed["used_ai"] = used_ai
+    if used_ai:
+        for item in parsed["items"]:
+            item["report_id"] = str(uuid4())
+        if not req.list_id:
+            for field in ("list_name", "custom_label"):
+                if parsed[field]:
+                    parsed[f"{field}_report_id"] = str(uuid4())
     return parsed
 
 
@@ -1479,8 +1488,40 @@ async def plan_date_night(req: DateNightPlanReq, _user: dict = Depends(current_u
             and all(item.strip() for item in idea["checklist"])
             for idea in ideas
         ):
-            return parsed
-    return {"ideas": fallback}
+            for idea in ideas:
+                idea["report_id"] = str(uuid4())
+            return {"ideas": ideas, "used_ai": True}
+    return {"ideas": fallback, "used_ai": False}
+
+
+class AiSuggestionReport(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    suggestion_id: UUID
+    feature: Literal["date_night", "natural_language_list"]
+    suggestion: str = Field(min_length=1, max_length=16000)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+@api_router.post("/ai-suggestion-reports", status_code=204)
+def report_ai_suggestion(report: AiSuggestionReport, user: dict = Depends(current_user)):
+    try:
+        sb.rpc("submit_ai_suggestion_report", {
+            "p_reporter_id": user["id"],
+            "p_suggestion_id": str(report.suggestion_id),
+            "p_feature": report.feature,
+            "p_suggestion": report.suggestion,
+            "p_reason": report.reason or None,
+        }).execute()
+    except APIError as error:
+        if error.code == "PT429":
+            raise HTTPException(429, "Report limit reached") from error
+        logger.warning("AI report storage rejected the request: %s", error.code)
+        raise HTTPException(503, "AI reporting is temporarily unavailable") from error
+    except httpx.HTTPError as error:
+        logger.warning("AI report storage request failed: %s", type(error).__name__)
+        raise HTTPException(503, "AI reporting is temporarily unavailable") from error
+    return Response(status_code=204)
 
 
 @api_router.get("/")

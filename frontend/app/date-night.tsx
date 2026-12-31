@@ -7,6 +7,7 @@ import {
   Pressable,
   TextInput,
   ActivityIndicator,
+  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -14,11 +15,13 @@ import { Feather } from "@expo/vector-icons";
 import { spacing, radius, fonts, fontSize } from "@/src/theme";
 import { useTheme } from "@/src/contexts/ThemeContext";
 import { api } from "@/src/api";
+import { ReportAiSuggestion } from "@/src/components/ReportAiSuggestion";
 
 type Idea = {
   title: string;
   description: string;
   checklist: string[];
+  report_id?: string;
 };
 
 type Step = "budget" | "vibe" | "location" | "loading" | "results";
@@ -293,7 +296,7 @@ export default function DateNightScreen() {
           </View>
           {ideas.map((idea, i) => (
             <IdeaCard
-              key={i}
+              key={idea.report_id ?? i}
               idea={idea}
               index={i}
               saving={saving === i}
@@ -388,6 +391,7 @@ function IdeaCard({
     saveBtnDone: { backgroundColor: colors.brand, borderColor: colors.brand },
     saveBtnText: { fontFamily: fonts.bodyMedium, fontSize: fontSize.base, color: colors.brand },
     saveBtnTextDone: { color: "#fff" },
+    report: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
   });
   const [expanded, setExpanded] = useState(true);
   const CARD_ACCENTS = [colors.brand, "#7A6A55", "#3D7A5E"];
@@ -430,6 +434,16 @@ function IdeaCard({
             )}
           </Pressable>
         </>
+      )}
+      {Platform.OS === "android" && idea.report_id && (
+        <View style={styles.report}>
+          <ReportAiSuggestion
+            suggestionId={idea.report_id}
+            feature="date_night"
+            suggestion={[idea.title, idea.description, ...idea.checklist].join("\n")}
+            label={idea.title}
+          />
+        </View>
       )}
     </View>
   );

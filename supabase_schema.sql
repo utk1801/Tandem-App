@@ -326,3 +326,66 @@ DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
 AFTER INSERT ON auth.users
 FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+-- Android AI suggestion reporting
+begin;
+
+-- Private review queue. Account deletion removes the reporter's rows.
+create table if not exists public.ai_suggestion_reports (
+  reporter_id uuid not null references auth.users(id) on delete cascade,
+  suggestion_id uuid not null,
+  feature text not null check (feature in ('date_night', 'natural_language_list')),
+  suggestion text not null check (char_length(btrim(suggestion)) between 1 and 16000),
+  reason text check (char_length(reason) <= 500),
+  created_at timestamptz not null default now(),
+  reviewed_at timestamptz,
+  primary key (reporter_id, suggestion_id)
+);
+
+create index if not exists ai_suggestion_reports_reporter_created_idx
+  on public.ai_suggestion_reports (reporter_id, created_at desc);
+
+alter table public.ai_suggestion_reports enable row level security;
+revoke all on public.ai_suggestion_reports from public, anon, authenticated;
+grant select, insert on public.ai_suggestion_reports to service_role;
+
+create or replace function public.submit_ai_suggestion_report(
+  p_reporter_id uuid,
+  p_suggestion_id uuid,
+  p_feature text,
+  p_suggestion text,
+  p_reason text
+)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+begin
+  -- Serialize the duplicate and rate-limit checks per reporting account.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_reporter_id::text, 0));
+
+  if exists (
+    select 1 from public.ai_suggestion_reports
+    where reporter_id = p_reporter_id and suggestion_id = p_suggestion_id
+  ) then
+    return;
+  end if;
+
+  if (
+    select count(*) from public.ai_suggestion_reports
+    where reporter_id = p_reporter_id and created_at >= now() - interval '1 hour'
+  ) >= 10 then
+    raise sqlstate 'PT429' using message = 'Report limit reached';
+  end if;
+
+  insert into public.ai_suggestion_reports (reporter_id, suggestion_id, feature, suggestion, reason)
+  values (p_reporter_id, p_suggestion_id, p_feature, p_suggestion, p_reason);
+end;
+$$;
+
+revoke all on function public.submit_ai_suggestion_report(uuid, uuid, text, text, text)
+  from public, anon, authenticated;
+grant execute on function public.submit_ai_suggestion_report(uuid, uuid, text, text, text)
+  to service_role;
+
+commit;
