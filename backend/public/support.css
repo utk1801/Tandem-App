@@ -1,0 +1,17 @@
+:root {
+  color-scheme: light;
+  color: #252525;
+  background: #fdfcf9;
+  font: 1rem/1.6 system-ui, sans-serif;
+}
+body { margin: 0; }
+main { max-width: 44rem; margin: auto; padding: 3rem 1.25rem; }
+header { border-bottom: 1px solid #dfded8; padding-bottom: 1rem; }
+h1, h2 { line-height: 1.2; }
+h1 { font: 2.5rem/1.15 Georgia, serif; margin: .4rem 0; }
+h2 { font-size: 1.25rem; margin-top: 2rem; }
+.brand, a { color: #096d6d; }
+.brand { font-weight: 700; margin: 0; }
+.muted { color: #51514e; }
+.action { display: inline-block; padding: .55rem 1rem; border-radius: .5rem; color: #fff; background: #096d6d; }
+li + li { margin-top: .65rem; }
