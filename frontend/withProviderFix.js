@@ -12,7 +12,7 @@ module.exports = function withProviderFix(config) {
     const application = manifest.application[0];
 
     // Ensure the tools namespace is added for merging
-    manifest.$['xmlns:tools'] = 'http://android.com/tools';
+    manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools';
 
     // List of providers to fix
     const providersToFix = [
