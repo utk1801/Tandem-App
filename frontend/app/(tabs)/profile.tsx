@@ -17,6 +17,7 @@ import { useTheme } from "@/src/contexts/ThemeContext";
 import { api } from "@/src/api";
 import { useAuth } from "@/src/contexts/AuthContext";
 import { SwipeableSheet } from "@/src/components/SwipeableSheet";
+import { openAccountPage } from "@/src/accountPages";
 
 const SPIRIT_ANIMALS: { emoji: string; name: string; trait: string }[] = [
   { emoji: "🦊", name: "Fox",      trait: "curious, loyal, slightly chaotic" },
@@ -274,6 +275,26 @@ export default function Profile() {
         )}
 
         <Text style={styles.sectionTitle}>Account</Text>
+        <Pressable
+          testID="privacy-policy-btn"
+          accessibilityRole="link"
+          onPress={() => void openAccountPage("privacy")}
+          style={styles.actionRow}
+        >
+          <Feather name="shield" size={18} color={colors.brand} />
+          <Text style={styles.actionLabel}>Privacy policy</Text>
+          <Feather name="external-link" size={18} color={colors.onSurfaceTertiary} />
+        </Pressable>
+        <Pressable
+          testID="account-deletion-btn"
+          accessibilityRole="link"
+          onPress={() => void openAccountPage("account-deletion")}
+          style={styles.actionRow}
+        >
+          <Feather name="trash-2" size={18} color={colors.error} />
+          <Text style={[styles.actionLabel, { color: colors.error }]}>Request account deletion</Text>
+          <Feather name="external-link" size={18} color={colors.onSurfaceTertiary} />
+        </Pressable>
         <Pressable testID="signout-btn" onPress={signOut} style={styles.actionRow}>
           <Feather name="log-out" size={18} color={colors.error} />
           <Text style={[styles.actionLabel, { color: colors.error }]}>Sign out</Text>

@@ -22,7 +22,6 @@ export async function registerForPush(_userId: string): Promise<boolean> {
       await Notifications.setNotificationChannelAsync("default", {
         name: "Default",
         importance: Notifications.AndroidImportance.MAX,
-        sound: "default",
       });
     }
 

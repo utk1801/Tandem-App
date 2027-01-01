@@ -53,33 +53,22 @@ export function DocumentScanButton({ listId, listType, onComplete, compact }: Pr
   const [usedAI, setUsedAI] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const onPress = useCallback(async () => {
-    if (Platform.OS !== "ios") {
-      Alert.alert("iOS only", "Document scanning is available on iOS devices.");
-      return;
-    }
-    if (!isDocumentScanSupported()) {
-      Alert.alert(
-        "Development build required",
-        "Document scanning uses Apple Vision and requires a native iOS build (expo run:ios), not Expo Go.",
-      );
-      return;
-    }
-
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert("Camera access", "Allow camera access to scan documents.");
-      return;
-    }
-
-    const photo = await ImagePicker.launchCameraAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      quality: 0.9,
-    });
-    if (photo.canceled || !photo.assets[0]?.uri) return;
-
+  const scan = useCallback(async (source: "camera" | "library") => {
     setBusy(true);
     try {
+      if (source === "camera") {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permission.granted) {
+          Alert.alert("Camera access", "Allow camera access to scan documents.");
+          return;
+        }
+      }
+      const options: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], quality: 0.9 };
+      const photo = source === "camera"
+        ? await ImagePicker.launchCameraAsync(options)
+        : await ImagePicker.launchImageLibraryAsync(options);
+      if (photo.canceled || !photo.assets[0]?.uri) return;
+
       const result = await parseDocumentImage(photo.assets[0].uri);
       if (!result.items.length) {
         Alert.alert("No items found", "Try a clearer photo with readable text.");
@@ -105,6 +94,22 @@ export function DocumentScanButton({ listId, listType, onComplete, compact }: Pr
       setBusy(false);
     }
   }, [listId, listType]);
+
+  const onPress = () => {
+    if (!isDocumentScanSupported()) {
+      Alert.alert("Document scanner unavailable", "Document scanning requires a native Tandem build.");
+      return;
+    }
+    if (Platform.OS === "android") {
+      Alert.alert("Scan a document", "Take a photo or choose one from your library.", [
+        { text: "Cancel", style: "cancel" },
+        { text: "Choose photo", onPress: () => void scan("library") },
+        { text: "Take photo", onPress: () => void scan("camera") },
+      ]);
+      return;
+    }
+    void scan("camera");
+  };
 
   const toggleItem = (id: string) => {
     setItems((prev) => prev.map((i) => (i.id === id ? { ...i, selected: !i.selected } : i)));
@@ -177,7 +182,7 @@ export function DocumentScanButton({ listId, listType, onComplete, compact }: Pr
       <SwipeableSheet visible={reviewOpen} onClose={() => setReviewOpen(false)}>
         <Text style={styles.sheetTitle}>Review scanned items</Text>
         <Text style={styles.sheetSub}>
-          {usedAI
+          {Platform.OS === "android" ? "Text recognized on this device" : usedAI
             ? "Parsed with on-device Apple Intelligence"
             : "Parsed with Vision OCR (Apple Intelligence unavailable)"}
         </Text>
